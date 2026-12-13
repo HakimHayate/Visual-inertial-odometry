@@ -1,0 +1,9 @@
+13/12/2026:
+    Initialize the repo.
+    Done :
+        backprojection
+        Rectification
+
+    To do later: 
+        Stereo matching
+        Compute disparity then find depth
