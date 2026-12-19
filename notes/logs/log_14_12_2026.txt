@@ -1,0 +1,12 @@
+14/12/2026:
+    Import data EuRoc and review it
+    Compute:
+        Stereo matching
+        disparity then find depth
+    Do :
+        load a distorted image
+        visualize it
+        apply Undistortion algo
+        re visuliaze it and verify 
+
+    Do tests
