@@ -24,15 +24,15 @@ def rectification(image, R, K, K_rect, Q):
 
             p_tield = K @ R.T @ Q.T  @ K_rect_inv @ p_tield_prime
 
-            if p_tield < 0:
+            if p_tield[2] <= 0:
                 continue
 
             p_tield /= p_tield[2]
 
-            x, y, _ = int(round(p_tield[1])), int(round(p_tield[0]))
+            x, y = int(round(p_tield[0])), int(round(p_tield[1]))
 
             if 0 <= x < W and 0 <= y < H:
-                rectified_image[v, u] = image[x, y]
+                rectified_image[v, u] = image[y, x]
 
     return rectified_image
 

@@ -1,3 +1,0 @@
-14/12/2026:
-    Implement Undistortion algorithm
-    Test it and compare to opencv

@@ -23,11 +23,11 @@ def main():
     axes[0].axis("off")
 
     axes[1].imshow(image_undistorted, cmap="gray")
-    axes[1].set_title("Undistorted")
+    axes[1].set_title("Undistorted (custom)")
     axes[1].axis("off")
 
     axes[2].imshow(image_undistorted_opencv, cmap="gray")
-    axes[2].set_title("opencv Undistorted")
+    axes[2].set_title("Undistorted (OpenCV)")
     axes[2].axis("off")
 
     plt.tight_layout()
