@@ -1,23 +1,23 @@
-import numpy as np
 import cv2
+import numpy as np
+
 
 def compute_disparity(image1, image2):
 
     if image1.shape[:2] != image2.shape[:2]:
-        raise ValueError('Image shapes dont match !')
-    
+        raise ValueError("Image shapes dont match !")
+
     H, W = image1.shape
     disparity = np.zeros_like(image1)
-    for v in range(1, H-1):
-        
-        for u in range(1, W-1):
-            # Look for correspondance of (u, v) 
+    for v in range(1, H - 1):
+        for u in range(1, W - 1):
+            # Look for correspondance of (u, v)
             best_u = -1
             best_score = np.inf
-            neighbors1 = image1[v-1: v+2, u-1:u+2]
-            u_min, u_max = max(1, u - 20), min(W-1, u+20)
+            neighbors1 = image1[v - 1 : v + 2, u - 1 : u + 2]
+            u_min, u_max = max(1, u - 20), min(W - 1, u + 20)
             for u_prime in range(u_min, u_max):
-                neighbors2 = image2[v-1: v+2, u_prime-1:u_prime+2] 
+                neighbors2 = image2[v - 1 : v + 2, u_prime - 1 : u_prime + 2]
                 score = np.mean(np.abs(neighbors1 - neighbors2))
 
                 if score < best_score:
@@ -27,7 +27,8 @@ def compute_disparity(image1, image2):
             disparity[v, u] = np.abs(best_u - u)
 
     return disparity
-                
+
+
 def compute_disparity_opencv(image_left, image_right):
 
     block_size = 5
@@ -45,7 +46,7 @@ def compute_disparity_opencv(image_left, image_right):
         uniquenessRatio=10,
         speckleWindowSize=0,
         speckleRange=0,
-        mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY
+        mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY,
     )
 
     disparity = stereo.compute(image_left, image_right)
@@ -55,17 +56,18 @@ def compute_disparity_opencv(image_left, image_right):
 
     return disparity
 
+
 def compute_disparity_optimized(image_left, image_right):
     image_left = image_left.astype(np.float32)
     image_right = image_right.astype(np.float32)
     disparity = None
     prev_cost = None
-    H, W = image_left.shape
+    _H, W = image_left.shape
 
-    K = np.ones((30,30))
+    K = np.ones((30, 30))
     for d in range(50, 200):
         temp = np.zeros_like(image_left)
-        temp[:, d:] = image_right[:, :W-d]
+        temp[:, d:] = image_right[:, : W - d]
         diff = np.abs(image_left - temp)
 
         cost = cv2.filter2D(diff, ddepth=-1, kernel=K)
@@ -81,23 +83,19 @@ def compute_disparity_optimized(image_left, image_right):
         prev_cost[mask] = cost[mask]
     return disparity
 
+
 def extract_cloud(disparity, K, B):
     H, W = disparity.shape[:2]
     disparity = disparity.reshape((-1, 1))
     depth = np.zeros_like(disparity)
-    
-    mask = disparity>0
+
+    mask = disparity > 0
     depth[mask] = K[0, 0] * B / disparity[mask]
-    
+
     rows, cols = np.indices((H, W))
 
-    pixels = np.column_stack((
-        cols.ravel(),
-        rows.ravel(),
-        np.ones(H * W)
-    ))
+    pixels = np.column_stack((cols.ravel(), rows.ravel(), np.ones(H * W)))
 
     cloud = depth * pixels @ np.linalg.inv(K).T
 
     return cloud, depth
-

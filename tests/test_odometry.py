@@ -1,5 +1,7 @@
-from vo.odometry.pose_estimate import estimate_transformation
 import numpy as np
+
+from vo.odometry.pose_estimate import estimate_transformation
+
 
 def euler_to_R(roll, pitch, yaw):
     """Convert Euler angles (degrees) to a 3x3 rotation matrix."""
@@ -9,11 +11,13 @@ def euler_to_R(roll, pitch, yaw):
     cp, sp = np.cos(pitch), np.sin(pitch)
     cy, sy = np.cos(yaw), np.sin(yaw)
 
-    return np.array([
-        [cy*cp, cy*sp*sr - sy*cr, cy*sp*cr + sy*sr],
-        [sy*cp, sy*sp*sr + cy*cr, sy*sp*cr - cy*sr],
-        [-sp,   cp*sr,            cp*cr]
-    ])
+    return np.array(
+        [
+            [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+            [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+            [-sp, cp * sr, cp * cr],
+        ]
+    )
 
 
 def R_to_euler(R):
@@ -32,13 +36,14 @@ def R_to_euler(R):
 
     return np.rad2deg([roll, pitch, yaw])
 
+
 def test_pose_estimation():
     target = np.random.random((100, 3))
     roll, pitch, yaw = 50, 40, 80
 
     R = euler_to_R(roll, pitch, yaw)
     t = np.array([1.5, 0.6, 9.0])
-    
+
     source = target @ R.T + t
 
     R_est, t_est = estimate_transformation(source, target)

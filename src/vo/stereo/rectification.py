@@ -1,14 +1,14 @@
-import numpy as np
 import cv2
+import numpy as np
 
 
 def rectification(image, R, K, K_rect, Q):
     """
-        Image assumed to be undistorted
-        
-        K : intrinsic of the camera
-        K_rect : intrinsic of the virtual image
-        Q : rotation to the virtual frame from current frame after applying R
+    Image assumed to be undistorted
+
+    K : intrinsic of the camera
+    K_rect : intrinsic of the virtual image
+    Q : rotation to the virtual frame from current frame after applying R
 
     """
 
@@ -19,24 +19,21 @@ def rectification(image, R, K, K_rect, Q):
 
     for v in range(rectified_image.shape[0]):
         for u in range(rectified_image.shape[1]):
-
             p_tield_prime = np.array([u, v, 1])
 
-            p_tield = K @ R.T @ Q.T  @ K_rect_inv @ p_tield_prime
+            p_tield = K @ R.T @ Q.T @ K_rect_inv @ p_tield_prime
 
             if p_tield[2] <= 0:
                 continue
 
             p_tield /= p_tield[2]
 
-            x, y = int(round(p_tield[0])), int(round(p_tield[1]))
+            x, y = round(p_tield[0]), round(p_tield[1])
 
             if 0 <= x < W and 0 <= y < H:
                 rectified_image[v, u] = image[y, x]
 
     return rectified_image
-
-
 
 
 def stereo_matching(image1_rect, image2_rect, B, K_rect):
@@ -51,7 +48,6 @@ def stereo_matching(image1_rect, image2_rect, B, K_rect):
 
     # For each descriptor in image1
     for i, descriptor1 in enumerate(des1):
-
         u1, v1 = kp1[i].pt
 
         best_distance = float("inf")
@@ -59,7 +55,6 @@ def stereo_matching(image1_rect, image2_rect, B, K_rect):
 
         # Search for corresponding descriptors on the same row
         for j, descriptor2 in enumerate(des2):
-
             u2, v2 = kp2[j].pt
 
             if round(v1) != round(v2):
@@ -72,7 +67,6 @@ def stereo_matching(image1_rect, image2_rect, B, K_rect):
                 best_match = j
 
         if best_match is not None:
-
             u2, v2 = kp2[best_match].pt
 
             # Compute disparity
