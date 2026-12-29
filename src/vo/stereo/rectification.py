@@ -81,3 +81,19 @@ def stereo_matching(image1_rect, image2_rect, B, K_rect):
             results.append((u1, v1, u2, v2, Z))
 
     return results
+
+
+def rectification_opencv(image, R, K, K_rect, Q):
+    height, width = image.shape[:2]
+
+    # Output pixel → input pixel, exactly as in your loop.
+    H_inverse = K @ R.T @ Q.T @ np.linalg.inv(K_rect)
+
+    return cv2.warpPerspective(
+        image,
+        H_inverse,
+        (width, height),
+        flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0,
+    )
