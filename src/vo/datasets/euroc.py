@@ -80,4 +80,4 @@ def load_groundtruth(filename):
             timestamps.append(int(row[0]))
             poses.append(T)
 
-    return poses
+    return poses, timestamps

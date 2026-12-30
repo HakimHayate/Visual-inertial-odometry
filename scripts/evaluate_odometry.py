@@ -10,7 +10,7 @@ from vo.datasets.euroc import (
     load_groundtruth,
     load_image,
 )
-from vo.odometry.pose_estimate import estimate_transformation
+from vo.odometry.pose_estimate import estimate_pose_epipolar
 from vo.stereo.rectification import rectification_opencv
 from vo.stereo.triangulation import triangulate
 from vo.utils import get_T
@@ -24,7 +24,8 @@ calibration_filename1 = base / "cam1/sensor.yaml"
 
 
 def main():
-    N = 60
+    min_inliers = 20
+    N = 1000
     counter = 0
     prev_cloud = None
     prev_desc = None
@@ -38,8 +39,8 @@ def main():
     )
 
     T01 = np.linalg.inv(T0) @ T1
+    T0_inv = np.linalg.inv(T0)
     baseline = np.linalg.norm(T01[:3, -1])
-
     q1 = T01[:3, -1] / baseline
     q2 = np.cross(np.array([0, 0, 1]), q1)
     q2 /= np.linalg.norm(q2)
@@ -49,7 +50,14 @@ def main():
     matcher = cv2.BFMatcher(normType=cv2.NORM_L2)
 
     trajectory = [np.zeros(3)]  # First camera position defines the origin.
+    gt_poses_sync = []
 
+    gt_poses, gt_timestamps = load_groundtruth(
+        base / "state_groundtruth_estimate0/data.csv"
+    )
+    gt_timestamps = np.asarray(gt_timestamps)
+    T_rect_cam = get_T(Q, np.zeros(3))
+    T_cam_rect = get_T(Q.T, np.zeros(3))
     # Load calibration and calculate rectification parameters once.
 
     for timestamp, left_path, right_path in iter_stereo_paths(base):
@@ -71,6 +79,7 @@ def main():
         cloud, _left_pixels, left_descriptors = triangulate(
             image_left_rect, image_right_rect, K0, baseline
         )
+
         left_descriptors = np.asarray(left_descriptors, dtype=np.float32)
 
         if prev_cloud is None:
@@ -79,21 +88,44 @@ def main():
             T_world_current = np.eye(4)
             continue
 
-        matches = matcher.match(prev_desc, left_descriptors)
+        pairs = matcher.knnMatch(prev_desc, left_descriptors, k=2)
 
-        pts_prev = [prev_cloud[m.queryIdx] for m in matches]
-        pts_curr = [cloud[m.trainIdx] for m in matches]
+        ratio = 0.75
+        matches = []
 
-        R, t = estimate_transformation(pts_prev, pts_curr)
+        for pair in pairs:
+            if len(pair) < 2:
+                continue
 
-        T_prev_curr = get_T(R, t)
+            best, second = pair
 
-        T_world_current = T_world_current @ T_prev_curr
+            if best.distance < ratio * second.distance:
+                matches.append(best)
+
+        pts_prev = np.asarray([prev_cloud[m.queryIdx] for m in matches])
+        pts_curr = np.asarray([cloud[m.trainIdx] for m in matches])
+
+        R, t, num_inliers, _mask = estimate_pose_epipolar(pts_prev, pts_curr)
+        print(f"counter : {counter}\n")
+
+        if num_inliers < min_inliers:
+            print(f"not enough inliers : {num_inliers}")
+            counter += 1
+            continue
+
+        T_prev_curr = T_cam_rect @ get_T(R, t) @ T_rect_cam
+
+        T_prev_curr_body = T0 @ T_prev_curr @ T0_inv
+
+        T_world_current = T_world_current @ T_prev_curr_body
 
         prev_cloud = cloud.copy()
         prev_desc = left_descriptors
         trajectory.append(T_world_current[:3, 3].copy())
         counter += 1
+
+        idx = np.argmin(timestamp - gt_timestamps)
+        gt_poses_sync.append(gt_poses[idx])
 
         if counter > N:
             break
@@ -101,7 +133,6 @@ def main():
     trajectory = np.asarray(trajectory)
     gt_trajectory = [np.zeros(3)]
 
-    gt_poses = load_groundtruth(base / "state_groundtruth_estimate0/data.csv")
     gt_pose_prev = None
     gt_T_world_curr = np.eye(4)
 
@@ -114,8 +145,6 @@ def main():
         gt_T_world_curr = gt_T_world_curr @ Tdelta
         gt_trajectory.append(gt_T_world_curr[:3, -1])
         gt_pose_prev = pose
-        if i > 60000:
-            break
 
     gt_trajectory = np.asarray(gt_trajectory)
 

@@ -37,7 +37,8 @@ def triangulate(image_left, image_right, K, Baseline, eps=2):
             continue
 
         d = left[0] - right[0]
-
+        if d < 0:
+            continue
         Z.append(K[0, 0] * Baseline / d)
 
         left_pixels.append(left)
