@@ -42,8 +42,11 @@ def add_mismatch(cloud, outlier_ratio, rng):
 
     corrupted = cloud.copy()
     corrupted[indices] = corrupted[np.roll(indices, 1)]
+    inliers_mask = np.ones(len(cloud), dtype=np.bool)
+    inliers_mask[indices] = False
 
-    return corrupted
+
+    return corrupted, inliers_mask
 
 
 def generate_random_pose(rng, max_angle=5.0, max_translation=0.2):
@@ -66,16 +69,28 @@ def visible_points(cloud, K, width=640, height=480):
 
     return (Z > 0) & (u >= 0) & (u < width) & (v >= 0) & (v < height)
 
+def add_localization_noise(cloud, K, sigma_px, rng):
+    """Add image-coordinate noise, with sigma_px measured in pixels."""
+    noisy = cloud.copy()
+
+    du = rng.normal(0, sigma_px, size=len(cloud))
+    dv = rng.normal(0, sigma_px, size=len(cloud))
+
+    Z = cloud[:, 2]
+
+    noisy[:, 0] += du * Z / K[0, 0]
+    noisy[:, 1] += dv * Z / K[1, 1]
+
+    return noisy
 
 def generate_data(
+        rng,
     N=10000,
     baseline=0.15,
-    sigma_d=0.2,
-    outlier_ratio=0.3,
-    seed=36,
+    sigma_d=1.20,
+    outlier_ratio=0.7,
+    sigma_px=0.1
 ):
-    rng = np.random.default_rng(seed)
-
     K = generate_random_K(rng)
     gt_R, gt_t = generate_random_pose(rng)
 
@@ -93,6 +108,9 @@ def generate_data(
     target_cloud = add_depth_noise(gt_target_cloud, K, baseline, sigma_d, rng)
     source_cloud = add_depth_noise(gt_source_cloud, K, baseline, sigma_d, rng)
 
+    target_cloud = add_localization_noise(target_cloud, K, sigma_px, rng)
+    source_cloud = add_localization_noise(source_cloud, K, sigma_px, rng)
+
     # Reject invalid measurements
     valid = (target_cloud[:, 2] > 0) & (source_cloud[:, 2] > 0)
 
@@ -100,6 +118,6 @@ def generate_data(
     source_cloud = source_cloud[valid]
 
     # Temporal mismatches
-    source_cloud = add_mismatch(source_cloud, outlier_ratio, rng)
+    source_cloud, inliers_mask = add_mismatch(source_cloud, outlier_ratio, rng)
 
-    return source_cloud, target_cloud, gt_R, gt_t, K
+    return source_cloud, target_cloud, gt_R, gt_t, K, inliers_mask

@@ -1,5 +1,5 @@
 import numpy as np
-
+import cv2
 
 def estimate_transformation(source, target):
     """
@@ -24,8 +24,7 @@ def estimate_transformation(source, target):
 
     return R, t
 
-
-def estimate_pose(source, target, eps=0.5, max_iter=100, seed=40):
+def estimate_pose_RANSAC_L2(source, target, eps=0.1, refine=True, max_iter=1000, seed=40):
     """
     source[i] corresponds to target[i]
     """
@@ -42,6 +41,8 @@ def estimate_pose(source, target, eps=0.5, max_iter=100, seed=40):
         source_matches = source[indices]
         target_matches = target[indices]
 
+        if len(source_matches) < 3:
+            continue
         R, t = estimate_transformation(source_matches, target_matches)
 
         projected_taret = target @ R.T + t
@@ -58,7 +59,11 @@ def estimate_pose(source, target, eps=0.5, max_iter=100, seed=40):
             best_mask = mask
             nb_inliers = len(inliers)
 
-    return best_R, best_t, nb_inliers, best_mask
+    if refine:
+        if len(source[best_mask]) >= 3:
+            best_R, best_t = estimate_transformation(source[best_mask], target[best_mask])
+
+    return best_R, best_t, best_mask
 
 
 def skew(t):
@@ -66,7 +71,7 @@ def skew(t):
     return np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
 
 
-def estimate_pose_epipolar(source, target, eps=0.0001, max_iter=100, seed=40):
+def estimate_pose_epipolar(source, target, refine=True, eps=0.001, max_iter=100, seed=40):
     """
     source[i] corresponds to target[i]
     """
@@ -79,6 +84,7 @@ def estimate_pose_epipolar(source, target, eps=0.0001, max_iter=100, seed=40):
     nb_inliers = 0
     best_mask = None
     best_error = None
+
     for _ in range(max_iter):
         indices = rng.choice(len(source), size=3, replace=False)
         source_matches = source[indices]
@@ -95,8 +101,10 @@ def estimate_pose_epipolar(source, target, eps=0.0001, max_iter=100, seed=40):
         error = np.abs(np.sum((X1 @ E) * X2, axis=1))  # Epipolar constraint ~ 0
 
         mask = error < eps
+        
 
         inliers = source[mask]
+        
         if len(inliers) > nb_inliers:
             best_R = R.copy()
             best_t = t.copy()
@@ -104,12 +112,62 @@ def estimate_pose_epipolar(source, target, eps=0.0001, max_iter=100, seed=40):
             nb_inliers = len(inliers)
             best_error = error
 
-    print(f"Mean:   {np.mean(best_error):.6f}")
-    print(f"Median: {np.median(best_error):.6f}")
-    print(f"Std:    {np.std(best_error):.6f}")
-    print(f"Min:    {np.min(best_error):.6f}")
-    print(f"Max:    {np.max(best_error):.6f}")
-    print(f"RMSE:   {np.sqrt(np.mean(best_error**2)):.6f}")
-    print(f"Inliers : {nb_inliers}")
+    if refine:
+        best_R, best_t = estimate_transformation(source[best_mask], target[best_mask])
 
-    return best_R, best_t, nb_inliers, best_mask
+    return best_R, best_t, best_mask
+
+
+
+def estimate_pose_epipolar_2D(source_cloud, target_cloud, threshold=1e-2):
+    """
+    Estimate R, t mapping target to source using epipolar
+    outlier rejection followed by Kabsch estimation.
+
+    source_cloud, target_cloud: (N, 3) camera-frame coordinates.
+    threshold: RANSAC threshold in normalized image coordinates.
+    """
+    src = np.asarray(source_cloud, dtype=np.float64)
+    tgt = np.asarray(target_cloud, dtype=np.float64)
+
+    if src.shape != tgt.shape or src.ndim != 2 or src.shape[1] != 3:
+        raise ValueError("Both clouds must have the same (N, 3) shape")
+
+    # Remove invalid correspondences
+    valid = (
+        np.isfinite(src).all(axis=1)
+        & np.isfinite(tgt).all(axis=1)
+        & (src[:, 2] > 0)
+        & (tgt[:, 2] > 0)
+    )
+
+    src, tgt = src[valid], tgt[valid]
+
+    if len(src) < 5:
+        raise ValueError("Need at least five valid correspondences")
+
+    # Normalized image coordinates
+    xs = src[:, :2] / src[:, 2:]
+    xt = tgt[:, :2] / tgt[:, 2:]
+
+    # Epipolar outlier rejection
+    E, mask = cv2.findEssentialMat(
+        xt,
+        xs,
+        np.eye(3),
+        method=cv2.RANSAC,
+        prob=0.6,
+        threshold=threshold,
+    )
+
+    if E is None or mask is None:
+        raise RuntimeError("Essential matrix estimation failed")
+
+    mask = mask.ravel().astype(bool)
+
+    if mask.sum() < 3:
+        raise RuntimeError("Too few inliers for Kabsch")
+
+    # Metric pose estimation
+    R, t = estimate_transformation(src[mask], tgt[mask])
+    return R, t, mask

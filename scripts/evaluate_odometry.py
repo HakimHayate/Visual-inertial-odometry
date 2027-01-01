@@ -10,7 +10,7 @@ from vo.datasets.euroc import (
     load_groundtruth,
     load_image,
 )
-from vo.odometry.pose_estimate import estimate_pose_epipolar
+from vo.odometry.pose_estimate import estimate_pose_epipolar_2D
 from vo.stereo.rectification import rectification_opencv
 from vo.stereo.triangulation import triangulate
 from vo.utils import get_T
@@ -25,7 +25,7 @@ calibration_filename1 = base / "cam1/sensor.yaml"
 
 def main():
     min_inliers = 20
-    N = 1000
+    N = 3
     counter = 0
     prev_cloud = None
     prev_desc = None
@@ -55,12 +55,18 @@ def main():
     gt_poses, gt_timestamps = load_groundtruth(
         base / "state_groundtruth_estimate0/data.csv"
     )
+
     gt_timestamps = np.asarray(gt_timestamps)
+
     T_rect_cam = get_T(Q, np.zeros(3))
     T_cam_rect = get_T(Q.T, np.zeros(3))
     # Load calibration and calculate rectification parameters once.
 
+    correspandances_poses_gt = []
+    
     for timestamp, left_path, right_path in iter_stereo_paths(base):
+        min_index = np.min(timestamp - gt_timestamps)
+
         image_left = load_image(str(left_path))
         image_right = load_image(str(right_path))
 
@@ -105,8 +111,12 @@ def main():
         pts_prev = np.asarray([prev_cloud[m.queryIdx] for m in matches])
         pts_curr = np.asarray([cloud[m.trainIdx] for m in matches])
 
-        R, t, num_inliers, _mask = estimate_pose_epipolar(pts_prev, pts_curr)
+        R, t, mask= estimate_pose_epipolar_2D(pts_prev, pts_curr)
         print(f"counter : {counter}\n")
+
+        inliers = np.ones(len(mask), dtype=np.bool)
+        inliers[mask] = True
+        num_inliers = np.sum(inliers)
 
         if num_inliers < min_inliers:
             print(f"not enough inliers : {num_inliers}")
