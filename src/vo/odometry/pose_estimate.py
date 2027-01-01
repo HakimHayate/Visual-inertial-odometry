@@ -24,7 +24,7 @@ def estimate_transformation(source, target):
 
     return R, t
 
-def estimate_pose_RANSAC_L2(source, target, eps=0.1, refine=True, max_iter=1000, seed=40):
+def estimate_pose_RANSAC_L2(source, target, eps=0.001, eps_epipolar = 0.0001, refine=True, max_iter=1000, seed=40):
     """
     source[i] corresponds to target[i]
     """
@@ -36,6 +36,45 @@ def estimate_pose_RANSAC_L2(source, target, eps=0.1, refine=True, max_iter=1000,
     best_t = None
     nb_inliers = 0
     best_mask = None
+
+    src = np.asarray(source, dtype=np.float64)
+    tgt = np.asarray(target, dtype=np.float64)
+
+    if src.shape != tgt.shape or src.ndim != 2 or src.shape[1] != 3:
+        raise ValueError("Both clouds must have the same (N, 3) shape")
+
+    # Remove invalid correspondences
+    valid = (
+        np.isfinite(src).all(axis=1)
+        & np.isfinite(tgt).all(axis=1)
+        & (src[:, 2] > 0)
+        & (tgt[:, 2] > 0)
+    )
+
+    src, tgt = src[valid], tgt[valid]
+
+    if len(src) < 5:
+        raise ValueError("Need at least five valid correspondences")
+
+    # Normalized image coordinates
+    xs = src[:, :2] / src[:, 2:]
+    xt = tgt[:, :2] / tgt[:, 2:]
+
+    # Epipolar outlier rejection
+    E, mask_epipolar = cv2.findEssentialMat(
+        xt,
+        xs,
+        np.eye(3),
+        method=cv2.RANSAC,
+        prob=0.999,
+        threshold=eps_epipolar,
+    )
+
+    if E is None or mask_epipolar is None:
+        raise RuntimeError("Essential matrix estimation failed")
+
+    mask_epipolar = mask_epipolar.ravel().astype(bool)
+
     for _ in range(max_iter):
         indices = rng.choice(len(source), size=3, replace=False)
         source_matches = source[indices]
@@ -52,12 +91,22 @@ def estimate_pose_RANSAC_L2(source, target, eps=0.1, refine=True, max_iter=1000,
         error = np.linalg.norm(source - projected_taret, axis=1)
         mask = error < eps
 
-        inliers = source[mask]
+        
+        
+
+
+        depth = projected_taret[:, 2]
+        depth_mask = (depth > 0)
+        combined_mask = mask &  depth_mask
+        inliers = source[combined_mask]
+
         if len(inliers) > nb_inliers:
             best_R = R.copy()
             best_t = t.copy()
-            best_mask = mask
+            best_mask = combined_mask
             nb_inliers = len(inliers)
+
+        
 
     if refine:
         if len(source[best_mask]) >= 3:
@@ -92,7 +141,6 @@ def estimate_pose_epipolar(source, target, refine=True, eps=0.001, max_iter=100,
 
         R, t = estimate_transformation(source_matches, target_matches)
         E = skew(t) @ R
-        target @ R.T + t
 
         # Compute the reprojection error
         X1 = source / source[:, -1:]

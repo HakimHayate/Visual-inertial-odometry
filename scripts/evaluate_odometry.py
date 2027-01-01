@@ -10,7 +10,7 @@ from vo.datasets.euroc import (
     load_groundtruth,
     load_image,
 )
-from vo.odometry.pose_estimate import estimate_pose_epipolar_2D
+from vo.odometry.pose_estimate import estimate_pose_epipolar_2D, estimate_pose_RANSAC_L2, estimate_pose_epipolar
 from vo.stereo.rectification import rectification_opencv
 from vo.stereo.triangulation import triangulate
 from vo.utils import get_T
@@ -24,8 +24,8 @@ calibration_filename1 = base / "cam1/sensor.yaml"
 
 
 def main():
-    min_inliers = 20
-    N = 3
+    min_inliers = 5
+    N = 100
     counter = 0
     prev_cloud = None
     prev_desc = None
@@ -57,16 +57,20 @@ def main():
     )
 
     gt_timestamps = np.asarray(gt_timestamps)
-
+    gt_trajectory = [np.zeros(3)]
+    
     T_rect_cam = get_T(Q, np.zeros(3))
     T_cam_rect = get_T(Q.T, np.zeros(3))
     # Load calibration and calculate rectification parameters once.
 
-    correspandances_poses_gt = []
-    
+    gt_pose_prev = None
+    gt_T_world_curr = np.eye(4)
     for timestamp, left_path, right_path in iter_stereo_paths(base):
-        min_index = np.min(timestamp - gt_timestamps)
-
+        if timestamp < gt_timestamps[0]:
+            continue
+        if counter < 1300:
+            counter += 1
+            continue
         image_left = load_image(str(left_path))
         image_right = load_image(str(right_path))
 
@@ -87,11 +91,13 @@ def main():
         )
 
         left_descriptors = np.asarray(left_descriptors, dtype=np.float32)
-
+       
         if prev_cloud is None:
             prev_cloud = cloud.copy()
             prev_desc = left_descriptors
             T_world_current = np.eye(4)
+            idx = np.argmin(np.abs(timestamp - gt_timestamps))
+            gt_poses_sync.append(gt_poses[idx])
             continue
 
         pairs = matcher.knnMatch(prev_desc, left_descriptors, k=2)
@@ -111,21 +117,34 @@ def main():
         pts_prev = np.asarray([prev_cloud[m.queryIdx] for m in matches])
         pts_curr = np.asarray([cloud[m.trainIdx] for m in matches])
 
-        R, t, mask= estimate_pose_epipolar_2D(pts_prev, pts_curr)
-        print(f"counter : {counter}\n")
+       
+        R, t, mask = estimate_pose_RANSAC_L2(pts_prev, pts_curr, eps=.010, eps_epipolar=0.1, max_iter=1000)
 
-        inliers = np.ones(len(mask), dtype=np.bool)
+        residuals = np.linalg.norm(
+            pts_prev[mask]
+            - (pts_curr[mask] @ R.T + t),
+            axis=1,
+        )
+
+        if mask is None:
+            counter += 1
+            continue
+
+        inliers = np.zeros(len(mask), dtype=np.bool)
         inliers[mask] = True
         num_inliers = np.sum(inliers)
+
+        
+        print(f"counter : {counter}, intliers = {num_inliers}\n")
 
         if num_inliers < min_inliers:
             print(f"not enough inliers : {num_inliers}")
             counter += 1
             continue
 
-        T_prev_curr = T_cam_rect @ get_T(R, t) @ T_rect_cam
+        T_prev_curr_camera = T_cam_rect @ get_T(R, t) @ T_rect_cam
 
-        T_prev_curr_body = T0 @ T_prev_curr @ T0_inv
+        T_prev_curr_body = T0 @ T_prev_curr_camera @ T0_inv
 
         T_world_current = T_world_current @ T_prev_curr_body
 
@@ -134,30 +153,67 @@ def main():
         trajectory.append(T_world_current[:3, 3].copy())
         counter += 1
 
-        idx = np.argmin(timestamp - gt_timestamps)
+        idx = np.argmin(np.abs(timestamp - gt_timestamps))
         gt_poses_sync.append(gt_poses[idx])
-
-        if counter > N:
-            break
-
-    trajectory = np.asarray(trajectory)
-    gt_trajectory = [np.zeros(3)]
-
-    gt_pose_prev = None
-    gt_T_world_curr = np.eye(4)
-
-    for i, pose in enumerate(gt_poses):
         if gt_pose_prev is None:
-            gt_pose_prev = pose
+            gt_pose_prev = gt_poses[idx]
             continue
 
-        Tdelta = np.linalg.inv(gt_pose_prev) @ pose
+        Tdelta = np.linalg.inv(gt_pose_prev) @ gt_poses[idx]
         gt_T_world_curr = gt_T_world_curr @ Tdelta
         gt_trajectory.append(gt_T_world_curr[:3, -1])
-        gt_pose_prev = pose
+        
+        
+        gt_pose_current = gt_poses[idx]
+        print(f"error = {gt_T_world_curr[:3, -1] - T_world_current[:3, 3] }")
+
+        T_gt_delta = np.linalg.inv(gt_pose_prev) @ gt_pose_current
+        T_est_delta = T_prev_curr_body
+
+        translation_error = np.linalg.norm(
+            T_est_delta[:3, 3] - T_gt_delta[:3, 3]
+        )
+
+        R_diff = T_est_delta[:3, :3] @ T_gt_delta[:3, :3].T
+        cos_angle = (np.trace(R_diff) - 1) / 2
+        rotation_error = np.degrees(np.arccos(np.clip(cos_angle, -1, 1)))
+        gt_pose_prev = gt_poses[idx]
+        print(f"Relative translation error: {translation_error:.4f} m")
+        print(f"Relative rotation error:    {rotation_error:.4f}°")
+        print("Inlier ratio:", np.count_nonzero(mask) / len(mask))
+        gt_distance = np.linalg.norm(T_gt_delta[:3, 3])
+        print(f"GT displacement: {gt_distance:.4f} m")
+        print(f"Translation error: {translation_error:.4f} m")
+        print("GT translation:       ", T_gt_delta[:3, 3])
+        print("Estimated translation:", T_est_delta[:3, 3])
+        inlier_points = pts_prev[mask]
+
+        print(
+            "Depth percentiles [m]:",
+            np.percentile(inlier_points[:, 2], [0, 25, 50, 75, 95, 100]),
+        )
+
+    trajectory = np.asarray(trajectory)
+    
+    
+    
+
+        
 
     gt_trajectory = np.asarray(gt_trajectory)
 
+    error_vectors = trajectory - gt_trajectory
+
+    print("First error:", error_vectors[0])
+    print("Last error: ", error_vectors[-1])
+    print("Mean error: ", error_vectors.mean(axis=0))
+    print("Std error:  ", error_vectors.std(axis=0))
+
+    for i in range(len(error_vectors)):
+        print(f"frame {i:4d}: {error_vectors[i]}")
+
+    error = np.mean(np.abs(gt_trajectory - trajectory))
+    print(f"error translation {error}")
     fig = plt.figure()
     ax = fig.add_subplot(projection="3d")
 
