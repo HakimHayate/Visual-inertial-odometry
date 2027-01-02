@@ -40,3 +40,9 @@ def R_to_euler(R):
         yaw = np.arctan2(-R[0, 1], R[1, 1])
 
     return np.rad2deg([roll, pitch, yaw])
+
+def transform(pts, T):
+    R = T[:3, :3]
+    t = T[:3, -1]
+
+    return pts @ R.T + t
